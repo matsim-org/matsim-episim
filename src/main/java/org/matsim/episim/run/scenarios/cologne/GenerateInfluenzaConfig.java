@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -93,8 +94,20 @@ public final class GenerateInfluenzaConfig {
 	private GenerateInfluenzaConfig() {
 	}
 
+	/**
+	 * Arguments: the scenario ({@code cologne} or {@code cologne-multiseason}, default {@code cologne}) and, for the
+	 * multi-season scenario, {@code --without-vaccination} for the run without the vaccination of decision D19.
+	 */
 	public static void main(String[] args) throws IOException {
-		generate(args.length == 0 ? Scenario.COLOGNE : Scenario.parse(args[0]), Path.of(""));
+		List<String> arguments = List.of(args);
+		boolean withoutVaccination = arguments.contains("--without-vaccination");
+		List<String> rest = arguments.stream().filter(a -> !a.equals("--without-vaccination")).toList();
+		if (rest.size() > 1)
+			throw new IllegalArgumentException("usage: [cologne | cologne-multiseason] [--without-vaccination]");
+		Scenario scenario = rest.isEmpty() ? Scenario.COLOGNE : Scenario.parse(rest.get(0));
+		if (withoutVaccination && scenario != Scenario.COLOGNE_MULTISEASON)
+			throw new IllegalArgumentException("--without-vaccination applies to cologne-multiseason only");
+		generate(scenario, Path.of(""), withoutVaccination ? MultiSeasonVariant.BASE.withoutVaccination() : MultiSeasonVariant.BASE);
 	}
 
 	/**

@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -72,9 +73,18 @@ public final class GenerateInfluenzaConfig {
 	private GenerateInfluenzaConfig() {
 	}
 
+	/**
+	 * Arguments: {@code berlin-multiseason} for the multi-season scenario (otherwise the single season) and, for it,
+	 * {@code --without-vaccination} for the run without the vaccination of decision D19.
+	 */
 	public static void main(String[] args) throws IOException {
-		if (args.length > 0 && args[0].equalsIgnoreCase("berlin-multiseason"))
-			generateMultiseason(Path.of(""), MultiSeasonVariant.BASE);
+		List<String> arguments = List.of(args);
+		boolean multiseason = arguments.stream().anyMatch(a -> a.equalsIgnoreCase("berlin-multiseason"));
+		boolean withoutVaccination = arguments.contains("--without-vaccination");
+		if (withoutVaccination && !multiseason)
+			throw new IllegalArgumentException("--without-vaccination applies to berlin-multiseason only");
+		if (multiseason)
+			generateMultiseason(Path.of(""), withoutVaccination ? MultiSeasonVariant.BASE.withoutVaccination() : MultiSeasonVariant.BASE);
 		else
 			generate(Path.of(""));
 	}
