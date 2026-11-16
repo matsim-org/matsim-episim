@@ -12,6 +12,7 @@ import org.apache.logging.log4j.Logger;
 import org.matsim.core.config.Config;
 import org.matsim.core.config.ConfigUtils;
 import org.matsim.episim.BatchRun;
+import org.matsim.episim.EpisimConfigGroup;
 import org.matsim.episim.analysis.ExtractInfectionsByAge;
 import org.matsim.episim.analysis.FilterEvents;
 import org.matsim.episim.analysis.InfectionLocationsFromEvents;
@@ -44,12 +45,16 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Base of the influenza batches: runs a batch for one or more scenario folders ({@code --scenario Scenarios/<City>}),
@@ -80,6 +85,15 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 
 	/** Seeds run without {@code --seeds}; batches generate up to {@code @GenerateSeeds} of them. */
 	static final int DEFAULT_SEEDS = 2;
+
+	/** Directory of a previous run's output to resume the seeds from, set from {@code --snapshot-dir}; no resume if unset. */
+	static final String SNAPSHOT_DIR_PROPERTY = "episim.snapshotDir";
+
+	/** Iteration to resume from, set from {@code --snapshot-at}; the latest snapshot of the seed's folder if unset. */
+	static final String SNAPSHOT_AT_PROPERTY = "episim.snapshotAt";
+
+	/** Name of a snapshot file written by {@link org.matsim.episim.EpisimRunner}, with the default {@code snapshotPrefix}. */
+	private static final Pattern SNAPSHOT_FILE = Pattern.compile("episim-snapshot-(\\d+)-.*\\.zip");
 
 	/**
 	 * The parameter that a batch is calibrated by: the infectiousness of the pooled strain ({@link RunInfluenza}), or a common
@@ -191,6 +205,9 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 	protected Config seasonConfig(long seed) {
 		Config config = module().config();
 		config.global().setRandomSeed(seed);
+		Path snapshot = snapshotFor(seed);
+		if (snapshot != null)
+			ConfigUtils.addOrGetModule(config, EpisimConfigGroup.class).setStartFromSnapshot(snapshot.toString());
 		return config;
 	}
 
@@ -200,9 +217,18 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 	 * {@code --iterations <days>} (only the first days of the run, for example 238 for the first season of the multi-season
 	 * scenario; the default is the whole run of the scenario), {@code --tasks <runs in parallel>},
 	 * {@code --task-threads <threads per run>} (default: the available cores shared among the tasks, see
-	 * {@link #defaultTaskThreads(int)}) and
+	 * {@link #defaultTaskThreads(int)}),
 	 * {@code --resume <run directory>}: finishes a run whose simulations are done (post-processing, packing, commit)
-	 * without simulating again; it needs the same scenarios, seeds, calibration values and iterations as the original run.
+	 * without simulating again; it needs the same scenarios, seeds, calibration values and iterations as the original run,
+	 * and
+	 * {@code --snapshot-dir <output directory of a previous run>} (optional; one scenario only): resumes every selected
+	 * seed from the snapshot of {@code --snapshot-at} (the latest one of the seed's folder if omitted) instead of simulating
+	 * it from the start, so a run does not have to redo years another run already covers. Each seed's folder,
+	 * {@code seed_<seed>-gamma_<value>}, must exist exactly once directly below {@code --snapshot-dir} (point it at the
+	 * {@code output} directory of the previous run) and contain a matching snapshot; missing or ambiguous ones fail before
+	 * simulating. The calibration value, vaccination switch and every other part of the config are those of the run being
+	 * started, not of the snapshot (D5/6.1 of {@code docs/influenza-multiseasonal.md}): to continue the same scenario rather
+	 * than diverge from it, give it the same values as the previous run.
 	 * With several scenarios each gets a subfolder in the output directories, and covid-sim shows
 	 * {@code .../output-vis-no-seeds} as one dashboard with a tab per city. Nothing is committed unless all succeed.
 	 */
@@ -215,6 +241,16 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 		System.setProperty(SEEDS_PROPERTY, seeds(params, arguments.seeds() != null ? arguments.seeds() : DEFAULT_SEEDS));
 		if (selected != null)
 			System.setProperty(calibration.property(), checkGrid(params, calibration, selected));
+		if (arguments.snapshotDir() != null) {
+			System.setProperty(SNAPSHOT_DIR_PROPERTY, arguments.snapshotDir());
+			if (arguments.snapshotAt() != null)
+				System.setProperty(SNAPSHOT_AT_PROPERTY, Integer.toString(arguments.snapshotAt()));
+			else
+				System.clearProperty(SNAPSHOT_AT_PROPERTY);
+		} else {
+			System.clearProperty(SNAPSHOT_DIR_PROPERTY);
+			System.clearProperty(SNAPSHOT_AT_PROPERTY);
+		}
 
 		List<Path> scenarios = arguments.scenarios();
 		if (scenarios.isEmpty())
@@ -237,6 +273,8 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 			long distinct = descriptors.stream().map(InfluenzaBatch::subfolder).distinct().count();
 			if (distinct != descriptors.size())
 				throw new IllegalArgumentException("Scenario folders must have distinct names: " + scenarios);
+			if (arguments.snapshotDir() != null)
+				throw new IllegalArgumentException("--snapshot-dir is not supported with several --scenario");
 		}
 
 		int threads = arguments.taskThreads() != null ? arguments.taskThreads() : defaultTaskThreads(arguments.tasks());
@@ -330,7 +368,8 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 	}
 
 	record Arguments(List<Path> scenarios, @Nullable Integer seeds, @Nullable String infectiousness, @Nullable String gamma,
-					 @Nullable Integer iterations, int tasks, @Nullable Integer taskThreads, @Nullable String resume) {
+					 @Nullable Integer iterations, int tasks, @Nullable Integer taskThreads, @Nullable String resume,
+					 @Nullable String snapshotDir, @Nullable Integer snapshotAt) {
 
 		/**
 		 * The values given for the calibration of the batch, {@code null} if none; an option of the other calibration is an
@@ -364,6 +403,8 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 		Integer iterations = null;
 		String resume = null;
 		Integer taskThreads = null;
+		String snapshotDir = null;
+		Integer snapshotAt = null;
 		int tasks = 1;
 		for (int i = 0; i < args.length; i += 2) {
 			if (i + 1 == args.length)
@@ -382,6 +423,8 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 				case "--tasks" -> tasks = Integer.parseInt(value);
 				case "--task-threads" -> taskThreads = Integer.parseInt(value);
 				case "--resume" -> resume = value;
+				case "--snapshot-dir" -> snapshotDir = value;
+				case "--snapshot-at" -> snapshotAt = Integer.parseInt(value);
 				default -> throw usage(args);
 			}
 		}
@@ -390,13 +433,85 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 		// see defaultTaskThreads why 1 is not allowed
 		if (taskThreads != null && taskThreads < 2)
 			throw new IllegalArgumentException("--task-threads must be at least 2");
-		return new Arguments(scenarios, seeds, infectiousness, gamma, iterations, tasks, taskThreads, resume);
+		if (snapshotAt != null && snapshotDir == null)
+			throw new IllegalArgumentException("--snapshot-at needs --snapshot-dir");
+		return new Arguments(scenarios, seeds, infectiousness, gamma, iterations, tasks, taskThreads, resume, snapshotDir, snapshotAt);
 	}
 
 	private static IllegalArgumentException usage(String[] args) {
 		return new IllegalArgumentException("Unexpected arguments " + String.join(" ", args)
 			+ "; usage: --scenario Scenarios/<City> [--scenario ...] [--seeds N] [--infectiousness 0.3,0.35 | --gamma 0.8,1.0] [--iterations N] [--tasks N]"
-			+ " [--task-threads N] [--resume <run dir>]");
+			+ " [--task-threads N] [--resume <run dir>] [--snapshot-dir <output dir of a previous run>] [--snapshot-at N]");
+	}
+
+	/**
+	 * The snapshot to resume this seed from, set by {@code --snapshot-dir} (and {@code --snapshot-at}); {@code null} if
+	 * {@code --snapshot-dir} was not given.
+	 *
+	 * @throws IllegalArgumentException if the seed's folder below {@code --snapshot-dir} is missing or not unique, it has
+	 *                                   no snapshot of the requested iteration (or none at all, if unset), or the snapshot
+	 *                                   is not before the run's last iteration
+	 */
+	static Path snapshotFor(long seed) {
+		String dir = System.getProperty(SNAPSHOT_DIR_PROPERTY);
+		if (dir == null || dir.isBlank())
+			return null;
+		Path snapshotDir = Path.of(dir);
+
+		String prefix = "seed_" + seed + "-gamma_";
+		List<Path> matches;
+		try (Stream<Path> entries = Files.list(snapshotDir)) {
+			matches = entries.filter(Files::isDirectory)
+				.filter(p -> p.getFileName().toString().startsWith(prefix))
+				.sorted()
+				.toList();
+		} catch (IOException e) {
+			throw new IllegalArgumentException("--snapshot-dir " + snapshotDir + " could not be read: " + e.getMessage());
+		}
+		if (matches.isEmpty())
+			throw new IllegalArgumentException("No " + prefix + "* folder for seed " + seed + " in --snapshot-dir " + snapshotDir);
+		if (matches.size() > 1)
+			throw new IllegalArgumentException("Several folders for seed " + seed + " in --snapshot-dir " + snapshotDir + ": "
+				+ matches + "; point --snapshot-dir at a run with one gamma for this seed");
+
+		String atProperty = System.getProperty(SNAPSHOT_AT_PROPERTY);
+		Integer at = (atProperty == null || atProperty.isBlank()) ? null : Integer.parseInt(atProperty);
+		Path snapshot = latestSnapshot(matches.get(0), at);
+
+		String iterationsProperty = System.getProperty(ITERATIONS_PROPERTY);
+		if (iterationsProperty != null && !iterationsProperty.isBlank()
+			&& Integer.parseInt(iterationsProperty) <= iterationOf(snapshot))
+			throw new IllegalArgumentException("--iterations " + iterationsProperty + " is not after the snapshot "
+				+ snapshot + " (iteration " + iterationOf(snapshot) + "); nothing to resume");
+
+		return snapshot;
+	}
+
+	/** The snapshot of the given iteration in the seed's folder, or the latest one if {@code at} is {@code null}. */
+	private static Path latestSnapshot(Path seedFolder, @Nullable Integer at) {
+		List<Path> snapshots;
+		try (Stream<Path> entries = Files.list(seedFolder)) {
+			snapshots = entries.filter(p -> SNAPSHOT_FILE.matcher(p.getFileName().toString()).matches()).toList();
+		} catch (IOException e) {
+			throw new IllegalArgumentException("Snapshots of " + seedFolder + " could not be read: " + e.getMessage());
+		}
+		if (snapshots.isEmpty())
+			throw new IllegalArgumentException("No snapshot in " + seedFolder);
+
+		if (at == null)
+			return snapshots.stream().max(Comparator.comparingInt(InfluenzaBatch::iterationOf)).orElseThrow();
+
+		return snapshots.stream().filter(p -> iterationOf(p) == at).findFirst()
+			.orElseThrow(() -> new IllegalArgumentException("No snapshot of iteration " + at + " in " + seedFolder
+				+ "; available: " + snapshots.stream().map(InfluenzaBatch::iterationOf).sorted().toList()));
+	}
+
+	/** The iteration a snapshot file was written at, from its file name. */
+	private static int iterationOf(Path snapshot) {
+		Matcher matcher = SNAPSHOT_FILE.matcher(snapshot.getFileName().toString());
+		if (!matcher.matches())
+			throw new IllegalStateException(snapshot + " does not match the snapshot file name pattern " + SNAPSHOT_FILE);
+		return Integer.parseInt(matcher.group(1));
 	}
 
 	/** Whether this seed is one of the first {@code --seeds}; batches return no config otherwise. */
