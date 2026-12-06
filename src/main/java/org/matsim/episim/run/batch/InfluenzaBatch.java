@@ -14,6 +14,7 @@ import org.matsim.core.config.ConfigUtils;
 import org.matsim.episim.BatchRun;
 import org.matsim.episim.EpisimConfigGroup;
 import org.matsim.episim.analysis.ExtractInfectionsByAge;
+import org.matsim.episim.analysis.ExtractStatusByAgeGroup;
 import org.matsim.episim.analysis.FilterEvents;
 import org.matsim.episim.analysis.InfectionLocationsFromEvents;
 import org.matsim.episim.analysis.OutputAnalysis;
@@ -194,7 +195,12 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 			new InfectionLocationsFromEvents(),
 			new RValuesFromEvents().withArgs("--start-date", startDate),
 			// city is the district attribute of the population, as for BatchOutputPacker
-			new ExtractInfectionsByAge().withArgs("--district", descriptor().city())));
+			new ExtractInfectionsByAge().withArgs("--district", descriptor().city()),
+			// by the age groups of the observed data (plots symByAge and hospByAge): RKI IfSG notifications, ICOSARI SARI
+			new ExtractStatusByAgeGroup().withArgs("--district", descriptor().city(), "--status", "showingSymptoms",
+				"--age-groups", "0,15,60"),
+			new ExtractStatusByAgeGroup().withArgs("--district", descriptor().city(), "--status", "seriouslySick",
+				"--age-groups", "0,5,15,35,60,80")));
 		// SecondaryAttackRateFromEvents only counts the district Köln (hard-coded in matsim-episim-libs)
 		if (descriptor().city().equals("Köln"))
 			analyses.add(new SecondaryAttackRateFromEvents().withArgs("--start-date", startDate));
@@ -623,6 +629,8 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 			if (data.unit().equals("count"))
 				definition.put("population", data.population());
 			definition.put("plots", List.of(data.plot()));
+			if (data.group() != null)
+				definition.put("group", data.group());
 			observed.add(definition);
 		}
 		return observed;

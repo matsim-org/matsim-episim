@@ -25,8 +25,12 @@ public record ScenarioDescriptor(Path directory, String city, String country, St
 	public static final String FILE_NAME = "scenario.yaml";
 	public static final String CONFIG_FILE_NAME = "config.xml";
 
-	/** Weekly series; {@code population} is needed for unit {@code count}. */
-	public record Observed(String name, String file, String value, String unit, Integer population, String plot) {
+	/**
+	 * Weekly series; {@code population} is needed for unit {@code count}. {@code group} (optional) is the column of the
+	 * model output the series belongs to, e.g. the age group {@code 0-14} in the plots by age group.
+	 */
+	public record Observed(String name, String file, String value, String unit, Integer population, String plot,
+						   String group) {
 	}
 
 	private record Yaml(String city, String country, String region, String start, String end, List<Observed> observed) {
@@ -82,6 +86,19 @@ public record ScenarioDescriptor(Path directory, String city, String country, St
 				throw new IllegalArgumentException("Unit of '" + o.name() + "' must be count or per100k, was " + o.unit());
 			if (o.unit().equals("count") && o.population() == null)
 				throw new IllegalArgumentException("'" + o.name() + "' is a count and needs 'population'");
+			List<String> columns = observedColumns(observedFile(o));
+			if (!columns.contains("week") || !columns.contains(o.value()))
+				throw new IllegalArgumentException("Observed data '" + o.name() + "' needs the columns week and " + o.value()
+					+ ", " + observedFile(o) + " has " + columns);
+		}
+	}
+
+	/** Header of a tab-separated observed file: its first line that is not a comment. */
+	private static List<String> observedColumns(Path file) {
+		try (var lines = Files.lines(file)) {
+			return lines.filter(line -> !line.startsWith("#")).findFirst().map(line -> List.of(line.split("\t"))).orElse(List.of());
+		} catch (IOException e) {
+			throw new UncheckedIOException("Could not read " + file, e);
 		}
 	}
 
