@@ -1,10 +1,10 @@
 # Weekly influenza SARI hospitalisation incidence per 100,000, Germany, all ages (00+), ICOSARI hospital sentinel.
 # SARI = ICD-10 J09-J22 main diagnosis; the influenza subgroup additionally has J10 in main or secondary diagnosis.
-# Source: Robert Koch-Institut, "SARI-Hospitalisierungsinzidenz" (version 2026-09-17), CC BY 4.0,
-#   https://github.com/robert-koch-institut/SARI-Hospitalisierungsinzidenz,
-#   file SARI-Hospitalisierungsinzidenz.tsv at commit 4587904738d5012834b20cfd2e28da4ece45e422, retrieved 2026-09-30T11:59:59Z.
-# week = ISO week of hospital admission. An order-of-magnitude check only: national, not Cologne.
-# Same file and commit as Scenarios/Cologne/germany-icosari-influenza-sari-2025-26.tsv, extended to 2022-W38 .. 2026-W21.
+# Source: Episerve dataset q0522578154235 (https://data.episerve.zib.de/dataset/q0522578154235), file
+#   SARI-Hospitalisierungsinzidenz.parquet, from Robert Koch-Institut, "SARI-Hospitalisierungsinzidenz", CC BY 4.0.
+# week = ISO week of hospital admission (Kalenderwoche); incidence = Hospitalisierungsinzidenz, rows Altersgruppe 00+,
+#   SARI Influenza. An order-of-magnitude check only: national, not the city. Recent weeks are still revised.
+# Built by Cologne-multiseason/build-reference-data.py.
 week	incidence
 2022-W38	0.0
 2022-W39	0.1
@@ -182,9 +182,9 @@ week	incidence
 2026-W03	10.7
 2026-W04	10.5
 2026-W05	13.0
-2026-W06	15.1
+2026-W06	15.2
 2026-W07	11.9
-2026-W08	8.7
+2026-W08	8.8
 2026-W09	6.7
 2026-W10	2.6
 2026-W11	1.6

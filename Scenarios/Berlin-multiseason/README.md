@@ -6,7 +6,9 @@ section 14). The single-season scenario in `Scenarios/Berlin` is unchanged. Hori
 | File | Content | Source |
 |---|---|---|
 | `berlin-ifsg-influenza-2022-26.tsv` | weekly laboratory-confirmed notifications, Berlin, all ages, 2022-W38 to 2026-W21 | Episerve dataset q8399965930733 (RKI IfSG) |
-| `germany-icosari-influenza-sari-2022-26.tsv` | weekly influenza SARI hospitalisation incidence, Germany (as for Cologne) | RKI ICOSARI |
+| `berlin-ifsg-influenza-by-age-2022-26.tsv` | weekly notification incidence per 100k, Berlin, age groups 0-14, 15-59, 60+, same weeks; viewer plot `symByAge` | Episerve dataset q8399965930733 (RKI IfSG) |
+| `germany-icosari-influenza-sari-2022-26.tsv` | weekly influenza SARI hospitalisation incidence, Germany (as for Cologne) | Episerve dataset q0522578154235 (RKI ICOSARI) |
+| `germany-icosari-influenza-sari-by-age-2022-26.tsv` | influenza SARI by age group, Germany, estimated (as for Cologne); viewer plot `hospByAge` | Episerve dataset q0522578154235 (RKI ICOSARI) |
 | `influenza-sentinel-weekly.csv` | weekly sentinel detections by subtype, Germany (the same file as for Cologne; splits the import between the A strain and B/Victoria) | Episerve dataset q4242040001970 (WHO FluNet) |
 | `berlin-weather-2022-26.csv` | daily maximum temperature and precipitation, 2022-09-01 to 2026-05-31 | Open-Meteo Historical Weather API (ERA5), CC BY 4.0 |
 | `berlin-school-holidays-2022-26.tsv` | Berlin school holidays, first and last day, with the bridge days | KMK "Ferien im Schuljahr" 2022/23 to 2025/26 (the PDFs are in `raw/`) |

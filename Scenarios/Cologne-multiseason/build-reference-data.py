@@ -1,12 +1,35 @@
 #!/usr/bin/env python3
-"""Builds nrw-ifsg-influenza-2022-26.tsv and influenza-sentinel-weekly.csv from the two Episerve datasets in raw/.
+"""Builds the observed reference data of the Cologne and Berlin multi-season scenarios from three Episerve datasets in raw/.
 
-  raw/IfSG_Influenzafaelle.parquet  https://data.episerve.zib.de/dataset/q8399965930733  (RKI IfSG, laboratory-confirmed cases)
-  raw/VIW_FNT.parquet               https://data.episerve.zib.de/dataset/q4242040001970  (WHO FluNet, Germany)
+  raw/IfSG_Influenzafaelle.parquet            https://data.episerve.zib.de/dataset/q8399965930733  (RKI IfSG, laboratory-confirmed cases)
+  raw/VIW_FNT.parquet                         https://data.episerve.zib.de/dataset/q4242040001970  (WHO FluNet, Germany)
+  raw/SARI-Hospitalisierungsinzidenz.parquet  https://data.episerve.zib.de/dataset/q0522578154235  (RKI ICOSARI, Germany)
+
+The files are downloaded from https://doip.episerve.zib.de/doip/retrieve/<QID>/<file name>, for example
+https://doip.episerve.zib.de/doip/retrieve/Q0522578154235/SARI-Hospitalisierungsinzidenz.parquet.
+
+Writes, here and in ../Berlin-multiseason:
+  <region>-ifsg-influenza-2022-26.tsv          notifications, all ages: shape of the import, observed series of plot casCom
+  <region>-ifsg-influenza-by-age-2022-26.tsv   notification incidence by age group: observed series of plot symByAge
+  germany-icosari-influenza-sari-2022-26.tsv   influenza SARI incidence, all ages: observed series of plot hospNewCas
+  germany-icosari-influenza-sari-by-age-2022-26.tsv  influenza SARI incidence by age group, ESTIMATED from SARI Gesamt:
+                                               observed series of plot hospByAge
+  influenza-sentinel-weekly.csv                FluNet sentinel: timing and subtype split of the import
+
+The age group columns are named as the columns of the model output (post.showingSymptomsByAgeGroup.tsv and
+post.seriouslySickByAgeGroup.tsv of ExtractStatusByAgeGroup), which is how the viewer pairs them.
 
 Needs pandas and pyarrow. Run in this folder.
 """
 import pandas as pd
+
+IFSG_SOURCE = ("# Source: Episerve dataset q8399965930733 (https://data.episerve.zib.de/dataset/q8399965930733), file\n"
+               "#   IfSG_Influenzafaelle.parquet, from Robert Koch-Institut, \"Laborbestätigte Influenzafälle in Deutschland\", CC BY 4.0.\n")
+SARI_SOURCE = ("# Source: Episerve dataset q0522578154235 (https://data.episerve.zib.de/dataset/q0522578154235), file\n"
+               "#   SARI-Hospitalisierungsinzidenz.parquet, from Robert Koch-Institut, \"SARI-Hospitalisierungsinzidenz\", CC BY 4.0.\n")
+SARI_DEFINITION = ("# SARI = ICD-10 J09-J22 main diagnosis; the influenza subgroup additionally has J10 in main or secondary diagnosis.\n")
+IFSG_GROUPS = {"00-14": "0-14", "15-59": "15-59", "60+": "60+"}
+SARI_GROUPS = {"0-4": "0-4", "5-14": "5-14", "15-34": "15-34", "35-59": "35-59", "60-79": "60-79", "80+": "80+"}
 
 # ---- IfSG: NRW, all ages, 2022-W38 .. 2026-W21 (the horizon of the scenario plus the weeks for the smoothing)
 ifsg = pd.read_parquet("raw/IfSG_Influenzafaelle.parquet")
@@ -35,6 +58,82 @@ with open("../Berlin-multiseason/berlin-ifsg-influenza-2022-26.tsv", "w", encodi
               "week\tcases\n")
     for w in weeks:
         out.write(f"{w}\t{berlin[w]}\n")
+
+
+def wide(rows: pd.DataFrame, week: str, group: str, value: str, groups: dict, what: str, absent=None) -> pd.DataFrame:
+    """One row per week of `weeks`, one column per age group (renamed to the model's labels).
+
+    A week without a row gets `absent`; with absent=None it is an error. A row whose value is empty is always an error."""
+    rows = rows[rows[group].isin(groups)]
+    if rows[value].isna().any():
+        raise SystemExit(f"{what}: empty {value} in {rows[rows[value].isna()][week].tolist()}")
+    table = rows.pivot(index=week, columns=group, values=value)
+    table = table.reindex(index=weeks, columns=list(groups))
+    if absent is not None:
+        table = table.fillna(absent)
+    table = table.rename(columns=groups)
+    if table.isna().any().any():
+        raise SystemExit(f"{what}: values missing in the weeks {weeks[0]} to {weeks[-1]}")
+    return table
+
+
+# ---- IfSG by age group: notification incidence per 100,000 of the RKI (its population of the region and age group)
+for region_id, region, target in [(5, "Nordrhein-Westfalen", "nrw-ifsg-influenza-by-age-2022-26.tsv"),
+                                  (11, "Berlin", "../Berlin-multiseason/berlin-ifsg-influenza-by-age-2022-26.tsv")]:
+    table = wide(ifsg[ifsg.Region_Id == region_id], "Meldewoche", "Altersgruppe", "Inzidenz", IFSG_GROUPS, f"IfSG {region}",
+                 absent=0.0)
+    with open(target, "w", encoding="utf-8") as out:
+        out.write(f"# Weekly laboratory-confirmed influenza notifications (IfSG) per 100,000, {region} (Region_Id {region_id:02d}),"
+                  " by age group.\n" + IFSG_SOURCE +
+                  "# week = ISO reporting week (Meldewoche); values = Inzidenz of the RKI for Altersgruppe 00-14, 15-59, 60+\n"
+                  "#   (cases of unknown age are left out). The RKI file has no row for a week without cases in the age group:\n"
+                  "#   such a week is 0 here. Columns named as the age groups of the model output.\n"
+                  "# Observed series only, not an input of the simulation. Built by Cologne-multiseason/build-reference-data.py.\n"
+                  "week\t" + "\t".join(table.columns) + "\n")
+        for w, row in table.iterrows():
+            out.write(w + "".join(f"\t{v:.2f}" for v in row) + "\n")
+
+# ---- ICOSARI: influenza SARI hospitalisation incidence of Germany, all ages; by age group as an estimate
+# The RKI publishes SARI by age group only for SARI Gesamt (all causes); SARI Influenza only for 00+. The influenza SARI by
+# age group is therefore estimated as SARI Gesamt of the age group times the share of influenza among the SARI cases of
+# that age, from Supplementary Table 2 of https://link.springer.com/article/10.1007/s40121-026-01384-7 (season 2024/25:
+# 0-17 years 22.5 %, 18-59 years 15.7 %, 60+ years 11.4 %), the same share in every week and season.
+INFLUENZA_SHARE = {"0-4": 0.225, "5-14": 0.225, "15-34": 0.157, "35-59": 0.157, "60-79": 0.114, "80+": 0.114}
+sari = pd.read_parquet("raw/SARI-Hospitalisierungsinzidenz.parquet").dropna(subset=["Hospitalisierungsinzidenz"])
+if sari.duplicated(["Kalenderwoche", "Altersgruppe", "SARI"]).any():
+    raise SystemExit("SARI: more than one row per week, age group and SARI")
+total = wide(sari[sari.SARI == "Influenza"], "Kalenderwoche", "Altersgruppe", "Hospitalisierungsinzidenz",
+             {"00+": "incidence"}, "SARI Influenza 00+")
+by_age = wide(sari[sari.SARI == "Gesamt"], "Kalenderwoche", "Altersgruppe", "Hospitalisierungsinzidenz", SARI_GROUPS,
+              "SARI Gesamt by age")
+for group, label in SARI_GROUPS.items():
+    by_age[label] = by_age[label] * INFLUENZA_SHARE[group]
+for folder in [".", "../Berlin-multiseason"]:
+    with open(f"{folder}/germany-icosari-influenza-sari-2022-26.tsv", "w", encoding="utf-8") as out:
+        out.write("# Weekly influenza SARI hospitalisation incidence per 100,000, Germany, all ages (00+), ICOSARI hospital sentinel.\n"
+                  + SARI_DEFINITION + SARI_SOURCE +
+                  "# week = ISO week of hospital admission (Kalenderwoche); incidence = Hospitalisierungsinzidenz, rows Altersgruppe 00+,\n"
+                  "#   SARI Influenza. An order-of-magnitude check only: national, not the city. Recent weeks are still revised.\n"
+                  "# Built by Cologne-multiseason/build-reference-data.py.\n"
+                  "week\tincidence\n")
+        for w, row in total.iterrows():
+            out.write(f"{w}\t{row.incidence:.1f}\n")
+    with open(f"{folder}/germany-icosari-influenza-sari-by-age-2022-26.tsv", "w", encoding="utf-8") as out:
+        out.write("# ESTIMATED weekly influenza SARI hospitalisation incidence per 100,000, Germany, by age group, ICOSARI hospital sentinel.\n"
+                  + SARI_SOURCE +
+                  "# The RKI gives SARI by age group only for all causes (SARI Gesamt, ICD-10 J09-J22 main diagnosis), influenza SARI\n"
+                  "#   only for all ages. value = Hospitalisierungsinzidenz of SARI Gesamt of the age group times the share of influenza\n"
+                  "#   among the SARI cases of the age (Supplementary Table 2 of doi:10.1007/s40121-026-01384-7, season 2024/25):\n"
+                  "#   0-4 and 5-14: 22.5 % (0-17 years); 15-34 and 35-59: 15.7 % (18-59 years); 60-79 and 80+: 11.4 % (60+ years).\n"
+                  "#   The share of one season is applied to every week, so the estimate is too high outside the influenza waves\n"
+                  "#   (other pathogens, e.g. RSV and SARS-CoV-2) and its level is uncertain inside them; 17.9 to 31.2 % of the SARI\n"
+                  "#   cases of that season had no specified pathogen.\n"
+                  "# week = ISO week of hospital admission (Kalenderwoche). Columns named as the age groups of the model output.\n"
+                  "# National, not the city; recent weeks are still revised. Observed series only, not an input of the simulation.\n"
+                  "# Built by Cologne-multiseason/build-reference-data.py.\n"
+                  "week\t" + "\t".join(by_age.columns) + "\n")
+        for w, row in by_age.iterrows():
+            out.write(w + "".join(f"\t{v:.2f}" for v in row) + "\n")
 
 # ---- FluNet: sentinel specimens of Germany, 2022-09-26 onwards
 f = pd.read_parquet("raw/VIW_FNT.parquet")
