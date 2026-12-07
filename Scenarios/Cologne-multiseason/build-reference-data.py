@@ -97,8 +97,12 @@ for region_id, region, target in [(5, "Nordrhein-Westfalen", "nrw-ifsg-influenza
 # The RKI publishes SARI by age group only for SARI Gesamt (all causes); SARI Influenza only for 00+. The influenza SARI by
 # age group is therefore estimated as SARI Gesamt of the age group times the share of influenza among the SARI cases of
 # that age, from Supplementary Table 2 of https://link.springer.com/article/10.1007/s40121-026-01384-7 (season 2024/25:
-# 0-17 years 22.5 %, 18-59 years 15.7 %, 60+ years 11.4 %), the same share in every week and season.
+# influenza 22.5 % of the 0-17 year olds, 15.7 % of the 18-59, 11.4 % of the 60+), the same share in every week and season.
+# 17.9 / 23.7 / 31.2 % of the SARI cases of these ages had no specified pathogen (unspecific SARI); assuming influenza is as
+# frequent among them as among the cases with a specified cause, the share of influenza is
+# influenza / (1 - unspecific): 27.4 % (0-17), 20.6 % (18-59), 16.6 % (60+).
 INFLUENZA_SHARE = {"0-4": 0.225, "5-14": 0.225, "15-34": 0.157, "35-59": 0.157, "60-79": 0.114, "80+": 0.114}
+UNSPECIFIC_SHARE = {"0-4": 0.179, "5-14": 0.179, "15-34": 0.237, "35-59": 0.237, "60-79": 0.312, "80+": 0.312}
 sari = pd.read_parquet("raw/SARI-Hospitalisierungsinzidenz.parquet").dropna(subset=["Hospitalisierungsinzidenz"])
 if sari.duplicated(["Kalenderwoche", "Altersgruppe", "SARI"]).any():
     raise SystemExit("SARI: more than one row per week, age group and SARI")
@@ -107,7 +111,7 @@ total = wide(sari[sari.SARI == "Influenza"], "Kalenderwoche", "Altersgruppe", "H
 by_age = wide(sari[sari.SARI == "Gesamt"], "Kalenderwoche", "Altersgruppe", "Hospitalisierungsinzidenz", SARI_GROUPS,
               "SARI Gesamt by age")
 for group, label in SARI_GROUPS.items():
-    by_age[label] = by_age[label] * INFLUENZA_SHARE[group]
+    by_age[label] = by_age[label] * INFLUENZA_SHARE[group] / (1 - UNSPECIFIC_SHARE[group])
 for folder in [".", "../Berlin-multiseason"]:
     with open(f"{folder}/germany-icosari-influenza-sari-2022-26.tsv", "w", encoding="utf-8") as out:
         out.write("# Weekly influenza SARI hospitalisation incidence per 100,000, Germany, all ages (00+), ICOSARI hospital sentinel.\n"
@@ -123,11 +127,13 @@ for folder in [".", "../Berlin-multiseason"]:
                   + SARI_SOURCE +
                   "# The RKI gives SARI by age group only for all causes (SARI Gesamt, ICD-10 J09-J22 main diagnosis), influenza SARI\n"
                   "#   only for all ages. value = Hospitalisierungsinzidenz of SARI Gesamt of the age group times the share of influenza\n"
-                  "#   among the SARI cases of the age (Supplementary Table 2 of doi:10.1007/s40121-026-01384-7, season 2024/25):\n"
-                  "#   0-4 and 5-14: 22.5 % (0-17 years); 15-34 and 35-59: 15.7 % (18-59 years); 60-79 and 80+: 11.4 % (60+ years).\n"
+                  "#   among the SARI cases of the age (Supplementary Table 2 of doi:10.1007/s40121-026-01384-7, season 2024/25),\n"
+                  "#   corrected for the SARI cases without a specified pathogen (unspecific SARI): influenza / (1 - unspecific),\n"
+                  "#   i.e. influenza assumed as frequent among the unspecific cases as among the others:\n"
+                  "#   0-4 and 5-14: 22.5 % / (1 - 17.9 %) = 27.4 % (0-17 years); 15-34 and 35-59: 15.7 % / (1 - 23.7 %) = 20.6 %\n"
+                  "#   (18-59 years); 60-79 and 80+: 11.4 % / (1 - 31.2 %) = 16.6 % (60+ years).\n"
                   "#   The share of one season is applied to every week, so the estimate is too high outside the influenza waves\n"
-                  "#   (other pathogens, e.g. RSV and SARS-CoV-2) and its level is uncertain inside them; 17.9 to 31.2 % of the SARI\n"
-                  "#   cases of that season had no specified pathogen.\n"
+                  "#   (other pathogens, e.g. RSV and SARS-CoV-2) and too low at their peaks.\n"
                   "# week = ISO week of hospital admission (Kalenderwoche). Columns named as the age groups of the model output.\n"
                   "# National, not the city; recent weeks are still revised. Observed series only, not an input of the simulation.\n"
                   "# Built by Cologne-multiseason/build-reference-data.py.\n"
