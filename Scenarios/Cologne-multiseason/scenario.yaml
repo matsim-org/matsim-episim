@@ -21,24 +21,25 @@ observed:
     unit: per100k
     plot: hospNewCas
   # by age group: one entry per column; group = column of the model output (ExtractStatusByAgeGroup) it is drawn with
-  # notification incidence of the RKI by age group (Inzidenz, its own population of the age group)
+  # notification incidence of the RKI by age group (Inzidenz, its own population of the age group); drawn with the
+  # infections (infByAge) and the symptomatic cases (symByAge) of the model
   - name: Notifications NRW 0-14 (RKI IfSG)
     file: nrw-ifsg-influenza-by-age-2022-26.tsv
     value: "0-14"
     unit: per100k
-    plot: symByAge
+    plot: infByAge, symByAge
     group: "0-14"
   - name: Notifications NRW 15-59 (RKI IfSG)
     file: nrw-ifsg-influenza-by-age-2022-26.tsv
     value: "15-59"
     unit: per100k
-    plot: symByAge
+    plot: infByAge, symByAge
     group: "15-59"
   - name: Notifications NRW 60+ (RKI IfSG)
     file: nrw-ifsg-influenza-by-age-2022-26.tsv
     value: "60+"
     unit: per100k
-    plot: symByAge
+    plot: infByAge, symByAge
     group: "60+"
   # ESTIMATE: SARI Gesamt by age group times the share of influenza of the age (see the header of the file)
   - name: Influenza SARI Germany 0-4, est. (RKI ICOSARI)

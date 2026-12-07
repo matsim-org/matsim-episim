@@ -33,6 +33,7 @@ class ScenarioDescriptorTest {
 		for (String scenario : List.of("Cologne-multiseason", "Berlin-multiseason")) {
 			ScenarioDescriptor descriptor = ScenarioDescriptor.read(Path.of("Scenarios", scenario));
 			// the groups are the column labels of ExtractStatusByAgeGroup with the age groups of InfluenzaBatch
+			assertThat(groups(descriptor, "infByAge")).containsExactly("0-14", "15-59", "60+");
 			assertThat(groups(descriptor, "symByAge")).containsExactly("0-14", "15-59", "60+");
 			assertThat(groups(descriptor, "hospByAge")).containsExactly("0-4", "5-14", "15-34", "35-59", "60-79", "80+");
 		}
@@ -49,7 +50,14 @@ class ScenarioDescriptorTest {
 			.hasMessageContaining("needs the columns week and incidence");
 	}
 
+	@Test
+	void plotListsSeveralPlots() {
+		ScenarioDescriptor.Observed observed = new ScenarioDescriptor.Observed("x", "data.tsv", "0-14", "per100k", null,
+			"infByAge, symByAge", "0-14");
+		assertThat(observed.plots()).containsExactly("infByAge", "symByAge");
+	}
+
 	private static List<String> groups(ScenarioDescriptor descriptor, String plot) {
-		return descriptor.observed().stream().filter(o -> o.plot().equals(plot)).map(ScenarioDescriptor.Observed::group).toList();
+		return descriptor.observed().stream().filter(o -> o.plots().contains(plot)).map(ScenarioDescriptor.Observed::group).toList();
 	}
 }

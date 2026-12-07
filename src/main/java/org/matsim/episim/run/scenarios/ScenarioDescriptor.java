@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -26,11 +27,17 @@ public record ScenarioDescriptor(Path directory, String city, String country, St
 	public static final String CONFIG_FILE_NAME = "config.xml";
 
 	/**
-	 * Weekly series; {@code population} is needed for unit {@code count}. {@code group} (optional) is the column of the
-	 * model output the series belongs to, e.g. the age group {@code 0-14} in the plots by age group.
+	 * Weekly series; {@code population} is needed for unit {@code count}. {@code plot} names the plot of the viewer the
+	 * series is drawn in, several separated by commas. {@code group} (optional) is the column of the model output the
+	 * series belongs to, e.g. the age group {@code 0-14} in the plots by age group.
 	 */
 	public record Observed(String name, String file, String value, String unit, Integer population, String plot,
 						   String group) {
+
+		/** The plots of {@link #plot()}. */
+		public List<String> plots() {
+			return Arrays.stream(plot.split(",")).map(String::strip).filter(p -> !p.isEmpty()).toList();
+		}
 	}
 
 	private record Yaml(String city, String country, String region, String start, String end, List<Observed> observed) {
@@ -82,6 +89,8 @@ public record ScenarioDescriptor(Path directory, String city, String country, St
 		for (Observed o : observed) {
 			if (!Files.isRegularFile(observedFile(o)))
 				throw new IllegalArgumentException("Observed data '" + o.name() + "' not found: " + observedFile(o));
+			if (o.plot() == null || o.plots().isEmpty())
+				throw new IllegalArgumentException("Observed data '" + o.name() + "' needs 'plot'");
 			if (!o.unit().equals("count") && !o.unit().equals("per100k"))
 				throw new IllegalArgumentException("Unit of '" + o.name() + "' must be count or per100k, was " + o.unit());
 			if (o.unit().equals("count") && o.population() == null)

@@ -196,7 +196,10 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 			new RValuesFromEvents().withArgs("--start-date", startDate),
 			// city is the district attribute of the population, as for BatchOutputPacker
 			new ExtractInfectionsByAge().withArgs("--district", descriptor().city()),
-			// by the age groups of the observed data (plots symByAge and hospByAge): RKI IfSG notifications, ICOSARI SARI
+			// by the age groups of the observed data (plots infByAge, symByAge and hospByAge): RKI IfSG notifications,
+			// ICOSARI SARI; infectedButNotContagious is the first status of an infection
+			new ExtractStatusByAgeGroup().withArgs("--district", descriptor().city(), "--status", "infectedButNotContagious",
+				"--age-groups", "0,15,60"),
 			new ExtractStatusByAgeGroup().withArgs("--district", descriptor().city(), "--status", "showingSymptoms",
 				"--age-groups", "0,15,60"),
 			new ExtractStatusByAgeGroup().withArgs("--district", descriptor().city(), "--status", "seriouslySick",
@@ -628,7 +631,7 @@ public abstract class InfluenzaBatch<P> implements BatchRun<P> {
 			definition.put("unit", data.unit());
 			if (data.unit().equals("count"))
 				definition.put("population", data.population());
-			definition.put("plots", List.of(data.plot()));
+			definition.put("plots", data.plots());
 			if (data.group() != null)
 				definition.put("group", data.group());
 			observed.add(definition);
