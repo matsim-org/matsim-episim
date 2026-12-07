@@ -8,7 +8,7 @@ Horizon: 2022-09-26 (Monday of KW39/2022) to 2026-05-17 (Sunday of KW20/2026), f
 | File | Content | Source |
 |---|---|---|
 | `nrw-ifsg-influenza-2022-26.tsv` | weekly laboratory-confirmed notifications, Nordrhein-Westfalen, all ages, 2022-W38 to 2026-W21 | Episerve dataset q8399965930733 (RKI IfSG), `build-reference-data.py` |
-| `nrw-ifsg-influenza-by-age-2022-26.tsv` | weekly notification incidence per 100k, Nordrhein-Westfalen, age groups 0-14, 15-59, 60+, same weeks; observed series of the viewer plot `symByAge` | Episerve dataset q8399965930733 (RKI IfSG), `build-reference-data.py` |
+| `nrw-ifsg-influenza-by-age-2022-26.tsv` | weekly notification incidence per 100k, Nordrhein-Westfalen, age groups 0-14, 15-59, 60+, same weeks; observed series of the viewer plots `infByAge` and `symByAge` | Episerve dataset q8399965930733 (RKI IfSG), `build-reference-data.py` |
 | `germany-icosari-influenza-sari-2022-26.tsv` | weekly influenza SARI hospitalisation incidence, Germany, all ages, same weeks | Episerve dataset q0522578154235 (RKI ICOSARI), `build-reference-data.py` |
 | `germany-icosari-influenza-sari-by-age-2022-26.tsv` | weekly influenza SARI hospitalisation incidence, Germany, age groups 0-4 to 80+, same weeks, **estimated**: SARI Gesamt of the age group times the influenza share of the age (season 2024/25, doi:10.1007/s40121-026-01384-7; the RKI gives influenza SARI only for all ages); observed series of the viewer plot `hospByAge` | Episerve dataset q0522578154235 (RKI ICOSARI), `build-reference-data.py` |
 | `cologne-weather-2022-26.csv` | daily maximum temperature and precipitation, 2022-09-01 to 2026-05-31 | Open-Meteo Historical Weather API (ERA5), CC BY 4.0 |
