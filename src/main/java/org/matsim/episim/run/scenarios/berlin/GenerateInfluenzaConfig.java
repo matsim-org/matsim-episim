@@ -5,12 +5,14 @@ import org.matsim.core.config.ConfigUtils;
 import org.matsim.episim.EpisimConfigGroup;
 import org.matsim.episim.policy.FixedPolicy;
 import org.matsim.episim.run.scenarios.InfluenzaParameterisation;
+import org.matsim.episim.run.scenarios.MultiSeasonHorizon;
 import org.matsim.episim.run.scenarios.MultiSeasonImmunity;
 import org.matsim.episim.run.scenarios.MultiSeasonImport;
 import org.matsim.episim.run.scenarios.MultiSeasonPolicy;
 import org.matsim.episim.run.scenarios.MultiSeasonStrains;
 import org.matsim.episim.run.scenarios.MultiSeasonVaccines;
 import org.matsim.episim.run.scenarios.MultiSeasonVariant;
+import org.matsim.episim.run.scenarios.ScenarioDescriptor;
 import org.matsim.episim.run.scenarios.VaccinationCoverage;
 
 import java.io.IOException;
@@ -75,16 +77,21 @@ public final class GenerateInfluenzaConfig {
 
 	/**
 	 * Arguments: {@code berlin-multiseason} for the multi-season scenario (otherwise the single season) and, for it,
-	 * {@code --without-vaccination} for the run without the vaccination of decision D19.
+	 * {@code --without-vaccination} for the run without the vaccination of decision D19 and the horizon
+	 * ({@code --horizon-end yyyy-mm-dd}, {@code --future-lineages H3N2,H1N1,...}, see {@link MultiSeasonHorizon}).
 	 */
 	public static void main(String[] args) throws IOException {
-		List<String> arguments = List.of(args);
+		MultiSeasonHorizon.Arguments parsed = MultiSeasonHorizon.parse(List.of(args));
+		List<String> arguments = parsed.rest();
 		boolean multiseason = arguments.stream().anyMatch(a -> a.equalsIgnoreCase("berlin-multiseason"));
 		boolean withoutVaccination = arguments.contains("--without-vaccination");
 		if (withoutVaccination && !multiseason)
 			throw new IllegalArgumentException("--without-vaccination applies to berlin-multiseason only");
+		if (!parsed.horizon().equals(MultiSeasonHorizon.KNOWN) && !multiseason)
+			throw new IllegalArgumentException("the horizon applies to berlin-multiseason only");
 		if (multiseason)
-			generateMultiseason(Path.of(""), withoutVaccination ? MultiSeasonVariant.BASE.withoutVaccination() : MultiSeasonVariant.BASE);
+			generateMultiseason(Path.of(""), withoutVaccination ? MultiSeasonVariant.BASE.withoutVaccination() : MultiSeasonVariant.BASE,
+					parsed.horizon());
 		else
 			generate(Path.of(""));
 	}
@@ -96,6 +103,11 @@ public final class GenerateInfluenzaConfig {
 	 * those of the single-season scenario of Berlin.
 	 */
 	public static void generateMultiseason(Path outputRoot, MultiSeasonVariant variant) throws IOException {
+		generateMultiseason(outputRoot, variant, MultiSeasonHorizon.KNOWN);
+	}
+
+	/** As {@link #generateMultiseason(Path, MultiSeasonVariant)} up to the end of the horizon. */
+	public static void generateMultiseason(Path outputRoot, MultiSeasonVariant variant, MultiSeasonHorizon horizon) throws IOException {
 
 		Config config = baseConfig();
 		EpisimConfigGroup episimConfig = ConfigUtils.addOrGetModule(config, EpisimConfigGroup.class);
@@ -103,37 +115,41 @@ public final class GenerateInfluenzaConfig {
 		var imports = MultiSeasonImport.importSchedules(
 				InfluenzaParameterisation.readWeeklyCases(Path.of(MULTISEASON_IMPORT_DRIVER_PATH)),
 				MULTISEASON_IMPORT_PER_BERLIN_WEEKLY_CASE * variant.importFactor(),
-				MultiSeasonImport.readSentinel(Path.of(MULTISEASON_SENTINEL_PATH)), MultiSeasonImport.SEASONS,
-				MultiSeasonImport.HORIZON_START, MultiSeasonImport.HORIZON_END, MULTISEASON_IMPORT_DRIVER_PATH);
+				MultiSeasonImport.readSentinel(Path.of(MULTISEASON_SENTINEL_PATH)), horizon.seasons(),
+				horizon.start(), horizon.end(), MULTISEASON_IMPORT_DRIVER_PATH);
 
-		var strains = MultiSeasonStrains.normalised(MultiSeasonStrains.all(),
+		var strains = MultiSeasonStrains.normalised(horizon.strains(),
 						MultiSeasonStrains.readAgeCounts(Path.of(MULTISEASON_AGES_PATH))).stream()
 				.map(spec -> spec.strain().equals(MultiSeasonStrains.BVIC)
 						? new InfluenzaParameterisation.StrainSpec(spec.strain(), spec.ageSusceptibility(),
 						spec.infectiousness() * variant.bvicInfectiousnessFactor())
 						: spec).toList();
 
-		InfluenzaParameterisation.configure(config, strains, imports, MultiSeasonImport.HORIZON_START,
-				MULTISEASON_REFRACTORY_DAYS);
-		MultiSeasonImmunity.configure(config, variant.immunity().withPriorBMaxShare(variant.priorBMaxShare()));
+		InfluenzaParameterisation.configure(config, strains, imports, horizon.start(), MULTISEASON_REFRACTORY_DAYS);
+		MultiSeasonImmunity.configure(config, variant.immunity().withPriorBMaxShare(variant.priorBMaxShare()), strains, horizon.days());
 		// the yearly vaccination of the persons aged 60 and over with the coverage of Berlin (decision D19); null is the run without it
 		if (variant.vaccination() != null)
-			MultiSeasonVaccines.configure(config, variant.vaccination(), VaccinationCoverage.read(Path.of(MULTISEASON_VACCINATION_PATH)));
+			MultiSeasonVaccines.configure(config, variant.vaccination(), VaccinationCoverage.read(Path.of(MULTISEASON_VACCINATION_PATH)),
+					strains);
 
 		episimConfig.setLeisureOutdoorFraction(InfluenzaParameterisation.weatherOutdoorFraction(MULTISEASON_WEATHER_PATH,
-				AVG_WEATHER_PATH, MultiSeasonImport.HORIZON_START, MultiSeasonImport.HORIZON_END));
+				AVG_WEATHER_PATH, horizon.start(), horizon.end()));
 		episimConfig.setSnapshotInterval(MULTISEASON_SNAPSHOT_INTERVAL);
 
 		config.controller().setOutputDirectory("output/berlin-influenza-multiseason");
 
 		InfluenzaParameterisation.writeProgression(episimConfig, outputRoot, MULTISEASON_PROGRESSION_PATH);
 		InfluenzaParameterisation.writePolicy(episimConfig, MultiSeasonPolicy.build(Path.of(MULTISEASON_HOLIDAYS_PATH),
-				MultiSeasonImport.HORIZON_START, MultiSeasonImport.HORIZON_END, variant), outputRoot, MULTISEASON_POLICY_PATH);
+				horizon.start(), horizon.end(), variant), outputRoot, MULTISEASON_POLICY_PATH);
 
 		Path configFile = outputRoot.resolve(MULTISEASON_CONFIG_PATH);
 		if (configFile.getParent() != null)
 			Files.createDirectories(configFile.getParent());
 		ConfigUtils.writeConfig(config, configFile.toString());
+		// the batches run from start to end of scenario.yaml
+		Path descriptor = configFile.resolveSibling(ScenarioDescriptor.FILE_NAME);
+		if (Files.isRegularFile(descriptor))
+			horizon.writeEnd(descriptor);
 	}
 
 	/**

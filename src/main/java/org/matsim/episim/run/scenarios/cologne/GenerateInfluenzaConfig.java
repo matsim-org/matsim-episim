@@ -5,12 +5,14 @@ import org.matsim.core.config.ConfigUtils;
 import org.matsim.episim.EpisimConfigGroup;
 import org.matsim.episim.policy.FixedPolicy;
 import org.matsim.episim.run.scenarios.InfluenzaParameterisation;
+import org.matsim.episim.run.scenarios.MultiSeasonHorizon;
 import org.matsim.episim.run.scenarios.MultiSeasonImmunity;
 import org.matsim.episim.run.scenarios.MultiSeasonImport;
 import org.matsim.episim.run.scenarios.MultiSeasonPolicy;
 import org.matsim.episim.run.scenarios.MultiSeasonStrains;
 import org.matsim.episim.run.scenarios.MultiSeasonVaccines;
 import org.matsim.episim.run.scenarios.MultiSeasonVariant;
+import org.matsim.episim.run.scenarios.ScenarioDescriptor;
 import org.matsim.episim.run.scenarios.VaccinationCoverage;
 
 import java.io.IOException;
@@ -96,18 +98,24 @@ public final class GenerateInfluenzaConfig {
 
 	/**
 	 * Arguments: the scenario ({@code cologne} or {@code cologne-multiseason}, default {@code cologne}) and, for the
-	 * multi-season scenario, {@code --without-vaccination} for the run without the vaccination of decision D19.
+	 * multi-season scenario, {@code --without-vaccination} for the run without the vaccination of decision D19 and the horizon
+	 * ({@code --horizon-end yyyy-mm-dd}, {@code --future-lineages H3N2,H1N1,...}, see {@link MultiSeasonHorizon}).
 	 */
 	public static void main(String[] args) throws IOException {
-		List<String> arguments = List.of(args);
+		MultiSeasonHorizon.Arguments parsed = MultiSeasonHorizon.parse(List.of(args));
+		List<String> arguments = parsed.rest();
 		boolean withoutVaccination = arguments.contains("--without-vaccination");
 		List<String> rest = arguments.stream().filter(a -> !a.equals("--without-vaccination")).toList();
 		if (rest.size() > 1)
-			throw new IllegalArgumentException("usage: [cologne | cologne-multiseason] [--without-vaccination]");
+			throw new IllegalArgumentException("usage: [cologne | cologne-multiseason] [--without-vaccination] "
+					+ "[--horizon-end yyyy-mm-dd] [--future-lineages H3N2,H1N1,...]");
 		Scenario scenario = rest.isEmpty() ? Scenario.COLOGNE : Scenario.parse(rest.get(0));
 		if (withoutVaccination && scenario != Scenario.COLOGNE_MULTISEASON)
 			throw new IllegalArgumentException("--without-vaccination applies to cologne-multiseason only");
-		generate(scenario, Path.of(""), withoutVaccination ? MultiSeasonVariant.BASE.withoutVaccination() : MultiSeasonVariant.BASE);
+		if (!parsed.horizon().equals(MultiSeasonHorizon.KNOWN) && scenario != Scenario.COLOGNE_MULTISEASON)
+			throw new IllegalArgumentException("the horizon applies to cologne-multiseason only");
+		generate(scenario, Path.of(""), withoutVaccination ? MultiSeasonVariant.BASE.withoutVaccination() : MultiSeasonVariant.BASE,
+				parsed.horizon());
 	}
 
 	/**
@@ -121,10 +129,16 @@ public final class GenerateInfluenzaConfig {
 
 	/** As {@link #generate(Scenario, Path)}; the variant matters for {@link Scenario#COLOGNE_MULTISEASON} only. */
 	public static void generate(Scenario scenario, Path outputRoot, MultiSeasonVariant variant) throws IOException {
+		generate(scenario, outputRoot, variant, MultiSeasonHorizon.KNOWN);
+	}
+
+	/** As {@link #generate(Scenario, Path, MultiSeasonVariant)} with a horizon, which matters for the multi-season scenario only. */
+	public static void generate(Scenario scenario, Path outputRoot, MultiSeasonVariant variant, MultiSeasonHorizon horizon)
+			throws IOException {
 
 		switch (scenario) {
 			case COLOGNE -> generateCologne(outputRoot);
-			case COLOGNE_MULTISEASON -> generateCologneMultiseason(outputRoot, variant);
+			case COLOGNE_MULTISEASON -> generateCologneMultiseason(outputRoot, variant, horizon);
 		}
 	}
 
@@ -134,7 +148,8 @@ public final class GenerateInfluenzaConfig {
 	 * holidays and the weather of the whole horizon, snapshots every 100 days. The calibration parameter is that of the
 	 * single-season scenario; the calibration of the run is a common factor on it (D13).
 	 */
-	private static void generateCologneMultiseason(Path outputRoot, MultiSeasonVariant variant) throws IOException {
+	private static void generateCologneMultiseason(Path outputRoot, MultiSeasonVariant variant, MultiSeasonHorizon horizon)
+			throws IOException {
 
 		Config config = baseConfig();
 		EpisimConfigGroup episimConfig = ConfigUtils.addOrGetModule(config, EpisimConfigGroup.class);
@@ -142,11 +157,11 @@ public final class GenerateInfluenzaConfig {
 		var imports = MultiSeasonImport.importSchedules(
 				InfluenzaParameterisation.readWeeklyCases(Path.of(MULTISEASON_IMPORT_DRIVER_PATH)),
 				MULTISEASON_IMPORT_PER_NRW_WEEKLY_CASE * variant.importFactor(),
-				MultiSeasonImport.readSentinel(Path.of(MULTISEASON_SENTINEL_PATH)), MultiSeasonImport.SEASONS,
-				MultiSeasonImport.HORIZON_START, MultiSeasonImport.HORIZON_END, MULTISEASON_IMPORT_DRIVER_PATH);
+				MultiSeasonImport.readSentinel(Path.of(MULTISEASON_SENTINEL_PATH)), horizon.seasons(),
+				horizon.start(), horizon.end(), MULTISEASON_IMPORT_DRIVER_PATH);
 
 		// the age tables of the strains scaled to one mean susceptibility over the ages of the population (decision D16)
-		var allStrains = MultiSeasonStrains.normalised(MultiSeasonStrains.all(),
+		var allStrains = MultiSeasonStrains.normalised(horizon.strains(),
 				MultiSeasonStrains.readAgeCounts(Path.of(MULTISEASON_AGES_PATH)));
 		// the infectiousness of B/Victoria relative to the other strains (Q26 option a)
 		var strains = allStrains.stream().map(spec -> spec.strain().equals(MultiSeasonStrains.BVIC)
@@ -154,35 +169,40 @@ public final class GenerateInfluenzaConfig {
 				spec.infectiousness() * variant.bvicInfectiousnessFactor())
 				: spec).toList();
 
-		InfluenzaParameterisation.configure(config, strains, imports, MultiSeasonImport.HORIZON_START,
-				MULTISEASON_REFRACTORY_DAYS);
-		MultiSeasonImmunity.configure(config, variant.immunity().withPriorBMaxShare(variant.priorBMaxShare()));
+		InfluenzaParameterisation.configure(config, strains, imports, horizon.start(), MULTISEASON_REFRACTORY_DAYS);
+		MultiSeasonImmunity.configure(config, variant.immunity().withPriorBMaxShare(variant.priorBMaxShare()), strains, horizon.days());
 		// the yearly vaccination of the persons aged 60 and over with the coverage of Köln (decision D19); null is the run without it
 		if (variant.vaccination() != null)
-			MultiSeasonVaccines.configure(config, variant.vaccination(), VaccinationCoverage.read(Path.of(MULTISEASON_VACCINATION_PATH)));
+			MultiSeasonVaccines.configure(config, variant.vaccination(), VaccinationCoverage.read(Path.of(MULTISEASON_VACCINATION_PATH)),
+					strains);
 
 		episimConfig.setLeisureOutdoorFraction(variant.weatherOutdoorFraction()
 				? InfluenzaParameterisation.weatherOutdoorFraction(MULTISEASON_WEATHER_PATH, MULTISEASON_AVG_WEATHER_PATH,
-						MultiSeasonImport.HORIZON_START, MultiSeasonImport.HORIZON_END)
-				: fixedOutdoorPattern());
+						horizon.start(), horizon.end())
+				: fixedOutdoorPattern(horizon));
 		episimConfig.setSnapshotInterval(MULTISEASON_SNAPSHOT_INTERVAL);
 
 		config.controller().setOutputDirectory("output/cologne-influenza-multiseason");
 
 		InfluenzaParameterisation.writeProgression(episimConfig, outputRoot, MULTISEASON_PROGRESSION_PATH);
 		InfluenzaParameterisation.writePolicy(episimConfig, MultiSeasonPolicy.build(Path.of(MULTISEASON_HOLIDAYS_PATH),
-				MultiSeasonImport.HORIZON_START, MultiSeasonImport.HORIZON_END, variant), outputRoot, MULTISEASON_POLICY_PATH);
+				horizon.start(), horizon.end(), variant), outputRoot, MULTISEASON_POLICY_PATH);
 
-		writeConfig(config, outputRoot.resolve(MULTISEASON_CONFIG_PATH));
+		Path configFile = outputRoot.resolve(MULTISEASON_CONFIG_PATH);
+		writeConfig(config, configFile);
+		// the batches run from start to end of scenario.yaml
+		Path descriptor = configFile.resolveSibling(ScenarioDescriptor.FILE_NAME);
+		if (Files.isRegularFile(descriptor))
+			horizon.writeEnd(descriptor);
 	}
 
 	/**
 	 * The fixed outdoor pattern of the single-season scenario (0.8 from mid-April to mid-September, 0.1 from mid-November to
 	 * mid-February, linear in between), repeated for every year of the horizon.
 	 */
-	static Map<LocalDate, Double> fixedOutdoorPattern() {
+	static Map<LocalDate, Double> fixedOutdoorPattern(MultiSeasonHorizon horizon) {
 		Map<LocalDate, Double> pattern = new java.util.TreeMap<>();
-		for (int year = MultiSeasonImport.HORIZON_START.getYear(); year <= MultiSeasonImport.HORIZON_END.getYear(); year++) {
+		for (int year = horizon.start().getYear(); year <= horizon.end().getYear(); year++) {
 			pattern.put(LocalDate.of(year, 4, 15), 0.8);
 			pattern.put(LocalDate.of(year, 9, 15), 0.8);
 			pattern.put(LocalDate.of(year, 11, 15), 0.1);

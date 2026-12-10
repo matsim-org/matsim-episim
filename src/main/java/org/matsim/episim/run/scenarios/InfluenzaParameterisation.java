@@ -246,12 +246,16 @@ public final class InfluenzaParameterisation {
 	}
 
 	/**
-	 * {@link #weatherOutdoorFraction(String, String)} for the days from {@code from} to {@code to}, both included; the
-	 * helper itself continues with the average year for three years after the last day of the weather file.
+	 * {@link #weatherOutdoorFraction(String, String)} for the days from {@code from} to {@code to}, both included. After the
+	 * last day of the weather file the helper continues with the average year for three years; a day after those takes the
+	 * value of the same day one year before, so the average year goes on to any {@code to}.
 	 */
 	public static Map<LocalDate, Double> weatherOutdoorFraction(String weatherPath, String avgWeatherPath, LocalDate from, LocalDate to) {
+		NavigableMap<LocalDate, Double> all = new TreeMap<>(weatherOutdoorFraction(weatherPath, avgWeatherPath));
+		for (LocalDate day = all.lastKey().plusDays(1); !day.isAfter(to); day = day.plusDays(1))
+			all.put(day, all.get(day.minusYears(1)));
 		Map<LocalDate, Double> days = new TreeMap<>();
-		weatherOutdoorFraction(weatherPath, avgWeatherPath).forEach((date, fraction) -> {
+		all.forEach((date, fraction) -> {
 			if (!date.isBefore(from) && !date.isAfter(to))
 				days.put(date, fraction);
 		});

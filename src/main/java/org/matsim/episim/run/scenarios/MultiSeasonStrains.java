@@ -19,8 +19,47 @@ import java.util.TreeMap;
  * 2.4; decisions D1, D9, D12, D13). A strain is an antigenic cluster within a season; all belong to the pathogen
  * {@link InfluenzaParameterisation#INFLUENZA}. The names appear in snapshots, event files and config attributes, so they
  * contain no slash or space.
+ *
+ * <p>A season after 2025/26 (see {@link MultiSeasonHorizon}) has one new strain of a lineage given by the run, named by the
+ * lineage and the season, e.g. {@code H3N2_2026_27}: a drifted variant of the strains of its lineage, with the age table of the
+ * lineage. The lineage of a strain is read from the start of its name.</p>
  */
 public final class MultiSeasonStrains {
+
+	/** The lineages of the scenario: the prefix of the names of their strains and the age table of their susceptibility. */
+	public enum Lineage {
+		H3N2("H3N2"), H1N1PDM09("H1N1pdm09"), BVIC("BVic");
+
+		private final String prefix;
+
+		Lineage(String prefix) {
+			this.prefix = prefix;
+		}
+
+		/** The start of the names of the strains of the lineage. */
+		public String prefix() {
+			return prefix;
+		}
+
+		/** The age table of the susceptibility (Sauter 2026, D12), before the scaling of {@link #normalised}. */
+		public Map<Integer, Double> ageSusceptibility() {
+			return switch (this) {
+				case H3N2 -> InfluenzaParameterisation.AGE_SUSCEPTIBILITY_H3N2;
+				case H1N1PDM09 -> AGE_SUSCEPTIBILITY_H1N1PDM09;
+				case BVIC -> AGE_SUSCEPTIBILITY_BVIC;
+			};
+		}
+
+		/** The lineage written as {@code H3N2}, {@code H1N1} or {@code H1N1pdm09}, {@code BVic} or {@code B}, ignoring case. */
+		public static Lineage parse(String text) {
+			return switch (text.strip().toUpperCase(java.util.Locale.ROOT)) {
+				case "H3N2" -> H3N2;
+				case "H1N1", "H1N1PDM09" -> H1N1PDM09;
+				case "BVIC", "B" -> BVIC;
+				default -> throw new IllegalArgumentException("Unknown lineage '" + text + "'; valid: H3N2, H1N1, BVic");
+			};
+		}
+	}
 
 	/**
 	 * Infectiousness of every strain (D13): the value that already gave a fairly good fit of 2025/26 in the single-season
@@ -59,7 +98,10 @@ public final class MultiSeasonStrains {
 	private MultiSeasonStrains() {
 	}
 
-	/** The strains in the order of the seasons; B/Victoria stands where it first circulates in the modelled seasons. */
+	/**
+	 * The strains of the seasons 2022/23 to 2025/26 in the order of the seasons; B/Victoria stands where it first circulates in
+	 * the modelled seasons.
+	 */
 	public static List<StrainSpec> all() {
 		return List.of(
 				new StrainSpec(H3N2_2022_23, InfluenzaParameterisation.AGE_SUSCEPTIBILITY_H3N2, INFECTIOUSNESS),
@@ -67,6 +109,37 @@ public final class MultiSeasonStrains {
 				new StrainSpec(H1N1PDM09_2023_24, AGE_SUSCEPTIBILITY_H1N1PDM09, INFECTIOUSNESS),
 				new StrainSpec(H1N1PDM09_2024_25, AGE_SUSCEPTIBILITY_H1N1PDM09, INFECTIOUSNESS),
 				new StrainSpec(H3N2K_2025_26, InfluenzaParameterisation.AGE_SUSCEPTIBILITY_H3N2, INFECTIOUSNESS));
+	}
+
+	/**
+	 * The strains of a run: those of {@link #all()}, then the main strain of every season of {@code seasons} that is not one of
+	 * {@link MultiSeasonImport#SEASONS}, in the order of the seasons, with the age table of its lineage.
+	 */
+	public static List<StrainSpec> all(List<MultiSeasonImport.Season> seasons) {
+		List<StrainSpec> strains = new ArrayList<>(all());
+		for (MultiSeasonImport.Season season : seasons)
+			if (!MultiSeasonImport.SEASONS.contains(season))
+				strains.add(new StrainSpec(season.main(), lineage(season.main()).ageSusceptibility(), INFECTIOUSNESS));
+		return strains;
+	}
+
+	/** Whether the strain is one of {@link #all()}, the strains of the seasons 2022/23 to 2025/26. */
+	public static boolean known(VirusStrain strain) {
+		return all().stream().anyMatch(spec -> spec.strain().equals(strain));
+	}
+
+	/** The new strain of a season after 2025/26, e.g. {@code H3N2_2026_27} for the lineage A(H3N2) and the season 2026/27. */
+	public static VirusStrain future(Lineage lineage, int startYear) {
+		return strain(String.format("%s_%d_%02d", lineage.prefix(), startYear, (startYear + 1) % 100));
+	}
+
+	/** The lineage of a strain of the scenario, from the start of its name. */
+	public static Lineage lineage(VirusStrain strain) {
+		String name = strain.getVirusStrainName();
+		for (Lineage lineage : Lineage.values())
+			if (name.startsWith(lineage.prefix()))
+				return lineage;
+		throw new IllegalArgumentException("Strain " + strain + " is not a strain of the multi-season scenario");
 	}
 
 	/**

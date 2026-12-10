@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.IsoFields;
 import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,6 +28,10 @@ import java.util.TreeMap;
  * the share of the sentinel detections of each week. Every strain gets an entry for <b>every day</b> of the horizon, zero
  * outside its windows: before its first entry the code seeds one infection a day, and after its last it keeps the last
  * value.</p>
+ *
+ * <p>A season after 2025/26 ({@link MultiSeasonHorizon}) has no notifications: its one strain gets the same number of agents
+ * every day of its window, the mean daily import of the windows of {@link #SEASONS} (all their strains together). A run
+ * usually replaces it by its own constant import.</p>
  */
 public final class MultiSeasonImport {
 
@@ -59,10 +64,10 @@ public final class MultiSeasonImport {
 	/** First day of the run. */
 	public static final LocalDate HORIZON_START = LocalDate.parse("2022-09-26");
 
-	/** Last day of the run. */
+	/** Last day of the run of the four seasons 2022/23 to 2025/26, the default horizon (see {@link MultiSeasonHorizon}). */
 	public static final LocalDate HORIZON_END = LocalDate.parse("2026-05-17");
 
-	/** The four seasons; the windows are the Monday of KW39 to the Sunday of KW20. */
+	/** The four seasons with data; the windows are the Monday of KW39 to the Sunday of KW20 (see {@link #window(int)}). */
 	public static final List<Season> SEASONS = List.of(
 			new Season("2022/23", LocalDate.parse("2022-09-26"), LocalDate.parse("2023-05-21"),
 					MultiSeasonStrains.H3N2_2022_23, ASubtype.H3N2, MultiSeasonStrains.BVIC),
@@ -85,6 +90,18 @@ public final class MultiSeasonImport {
 	private MultiSeasonImport() {
 	}
 
+	/** The window of the season that starts in {@code year}: the Monday of ISO week 39 to the Sunday of ISO week 20 of the next year. */
+	public static LocalDate[] window(int year) {
+		return new LocalDate[]{
+				LocalDate.of(year, 6, 1).with(IsoFields.WEEK_OF_WEEK_BASED_YEAR, 39).with(DayOfWeek.MONDAY),
+				LocalDate.of(year + 1, 6, 1).with(IsoFields.WEEK_OF_WEEK_BASED_YEAR, 20).with(DayOfWeek.SUNDAY)};
+	}
+
+	/** The name of the season that starts in {@code year}, e.g. {@code 2026/27}. */
+	public static String seasonName(int year) {
+		return String.format("%d/%02d", year, (year + 1) % 100);
+	}
+
 	/**
 	 * The import of every strain for every day from {@code horizonStart} to {@code horizonEnd}.
 	 *
@@ -92,6 +109,7 @@ public final class MultiSeasonImport {
 	 *                      season and the week after it
 	 * @param perWeeklyCase agents per day per weekly case (D10: one value for all seasons)
 	 * @param sentinel      the sentinel detections, read by {@link #readSentinel(Path)}
+	 * @param seasons       the seasons of the run; those that are not in {@link #SEASONS} get the mean daily import of these
 	 * @param source        name of the notification file, for error messages
 	 * @return per strain a map with an entry for each day of the horizon, in the order in which the strains first occur in
 	 * {@code seasons}
@@ -108,9 +126,13 @@ public final class MultiSeasonImport {
 				schedules.computeIfAbsent(season.b(), s -> new TreeMap<>());
 		}
 
+		double knownAgents = 0;
+		long knownDays = 0;
 		for (Season season : seasons) {
 			if (season.start().isBefore(horizonStart) || season.end().isAfter(horizonEnd))
 				throw new IllegalArgumentException("The window of season " + season.name() + " is not inside the horizon");
+			if (!SEASONS.contains(season))
+				continue;
 
 			NavigableMap<LocalDate, Double> bShare = season.b() == null ? null
 					: bShare(sentinel, season, MIN_POOLED_DETECTIONS);
@@ -140,6 +162,25 @@ public final class MultiSeasonImport {
 					issuedB += agentsB;
 					schedules.get(season.b()).put(day, (int) agentsB);
 				}
+			}
+			knownAgents += issuedMain + issuedB;
+			knownDays += ChronoUnit.DAYS.between(season.start(), season.end()) + 1;
+		}
+
+		// the seasons without notifications: the mean daily import of the seasons with data, all to the one strain
+		double perDay = knownDays == 0 ? 0.0 : knownAgents / knownDays;
+		for (Season season : seasons) {
+			if (SEASONS.contains(season))
+				continue;
+			if (season.b() != null)
+				throw new IllegalArgumentException("Season " + season.name() + " has no sentinel data to split its import");
+			double expected = 0;
+			long issued = 0;
+			for (LocalDate day = season.start(); !day.isAfter(season.end()); day = day.plusDays(1)) {
+				expected += perDay;
+				long agents = Math.round(expected) - issued;
+				issued += agents;
+				schedules.get(season.main()).put(day, (int) agents);
 			}
 		}
 

@@ -35,7 +35,10 @@ public final class MultiSeasonVaccines {
 	public static final VaccinationType FLU_2024_25 = VaccinationType.of("flu_2024_25");
 	public static final VaccinationType FLU_2025_26 = VaccinationType.of("flu_2025_26");
 
-	/** The seasons of the scenario, in order. */
+	/**
+	 * The seasons with a vaccination, in order: those with coverage data and an effectiveness. A season after 2025/26 has none
+	 * (no data on the coverage and the match of the vaccine).
+	 */
 	public static final List<String> SEASONS = List.of("2022/23", "2023/24", "2024/25", "2025/26");
 
 	/** Age from which the vaccination is given in version V1a (the persons aged 60 and over), and in V1b (all adults). */
@@ -132,13 +135,21 @@ public final class MultiSeasonVaccines {
 	 * @param coverage the coverage by age band of the district; the seasons of {@link #SEASONS} have to be in it
 	 */
 	public static void configure(Config config, Parameters parameters, VaccinationCoverage coverage) {
+		configure(config, parameters, coverage, MultiSeasonStrains.all());
+	}
+
+	/**
+	 * As {@link #configure(Config, Parameters, VaccinationCoverage)} for a run with the strains {@code strains}
+	 * ({@link MultiSeasonHorizon#strains()}); the products protect against none of the strains of the seasons after 2025/26.
+	 */
+	public static void configure(Config config, Parameters parameters, VaccinationCoverage coverage,
+								 List<InfluenzaParameterisation.StrainSpec> strainSpecs) {
 
 		ImmunityConfigGroup immunity = ConfigUtils.addOrGetModule(config, ImmunityConfigGroup.class);
 		VaccinationConfigGroup vaccination = ConfigUtils.addOrGetModule(config, VaccinationConfigGroup.class);
 		SeasonalVaccinationConfigGroup campaigns = ConfigUtils.addOrGetModule(config, SeasonalVaccinationConfigGroup.class);
 
-		VirusStrain[] strains = MultiSeasonStrains.all().stream().map(InfluenzaParameterisation.StrainSpec::strain)
-				.toArray(VirusStrain[]::new);
+		VirusStrain[] strains = strainSpecs.stream().map(InfluenzaParameterisation.StrainSpec::strain).toArray(VirusStrain[]::new);
 		int minAge = parameters.riskGroup() ? MIN_AGE_RISK_GROUP : MIN_AGE_STANDARD;
 
 		for (String season : SEASONS) {
